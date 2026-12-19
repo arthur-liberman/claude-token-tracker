@@ -14,12 +14,14 @@ function fmtCost(usd: number): string {
 
 // Markdown escapes for table cells ('<$0.01' would otherwise start an HTML tag).
 function md(text: string): string {
-  return text.replace(/[\\`*_<>|]/g, c => '\\' + c);
+  return text.replace(/[\\`*_<>|[\]]/g, c => '\\' + c);
 }
 
 // The hover's table has no padding setting; non-breaking spaces before each
 // right-aligned cell widen the gap between columns.
 const GAP = '&nbsp;'.repeat(3);
+
+const BROWSE_COMMAND = 'claudeTokenTracker.showResponses';
 
 // The hover: one table row per model with every kind of token, then the session total.
 function tooltip(counts: LiveTokenCounts): vscode.MarkdownString {
@@ -40,11 +42,14 @@ function tooltip(counts: LiveTokenCounts): vscode.MarkdownString {
     out.push(row('**Total**', `${counts.turnCount}`, counts.inputTokens, counts.cacheCreateTokens,
       counts.cacheReadTokens, counts.outputTokens, counts.costUsd));
   }
-  out.push('', 'Includes subagents and logged background calls. Click to open the panel.');
+  out.push('', `[$(list-tree) Browse responses](command:${BROWSE_COMMAND} "Cost, tokens and efficiency of each response")`);
+  out.push('', 'Includes subagents and logged background calls. Click the status bar item to open the panel.');
   if (counts.models.some(m => m.source === 'claude-code')) {
     out.push('', "\\* Claude Code's own running totals, which also cover calls not written to any log (e.g. session titles).");
   }
-  return new vscode.MarkdownString(out.join('\n'));
+  const text = new vscode.MarkdownString(out.join('\n'), true);
+  text.isTrusted = { enabledCommands: [BROWSE_COMMAND] };
+  return text;
 }
 
 export class TokenStatusBar implements vscode.Disposable {

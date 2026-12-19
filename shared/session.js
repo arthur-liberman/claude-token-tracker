@@ -170,21 +170,19 @@ export function sessionSideFiles(transcriptPath) {
 }
 
 /**
- * Feed every line of a file into `usage`.
- * @param {string} filePath @param {SessionUsage} usage @param {boolean} main
+ * Call `onEntry` with every parsed line of a JSONL file.
+ * @param {string} filePath @param {(entry: any) => void} onEntry
  * @returns {Promise<number>} number of lines read
  */
-function readInto(filePath, usage, main) {
+export function readEntries(filePath, onEntry) {
   return new Promise((resolve, reject) => {
-    /** @type {FileState} */
-    const file = { model: null };
     const stream = createReadStream(filePath, { encoding: 'utf8' });
     const rl = createInterface({ input: stream, crlfDelay: Infinity });
     let lines = 0;
     rl.on('line', (line) => {
       lines++;
       if (!line.trim()) return;
-      try { usage.add(JSON.parse(line), file, main); } catch { /* malformed line */ }
+      try { onEntry(JSON.parse(line)); } catch { /* malformed line */ }
     });
     rl.on('close', () => resolve(lines));
     rl.on('error', reject);
@@ -200,9 +198,14 @@ function readInto(filePath, usage, main) {
  */
 export async function readSessionUsage(transcriptPath) {
   const usage = new SessionUsage();
-  const mainLines = await readInto(transcriptPath, usage, true);
+  const read = (path, main) => {
+    /** @type {FileState} */
+    const file = { model: null };
+    return readEntries(path, (entry) => usage.add(entry, file, main));
+  };
+  const mainLines = await read(transcriptPath, true);
   for (const f of sessionSideFiles(transcriptPath)) {
-    try { await readInto(f, usage, false); } catch { /* unreadable side file */ }
+    try { await read(f, false); } catch { /* unreadable side file */ }
   }
   return { usage, mainLines };
 }

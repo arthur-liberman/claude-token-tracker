@@ -58,6 +58,27 @@ Click the icon in the activity bar to open the **Token Usage** sidebar with five
 
 Each view shows input tokens, output tokens, cache reads, and estimated USD cost. Usage includes subagents and Claude Code's background calls; rows marked `*` come from Claude Code's own running totals, which also cover calls it doesn't log. See [Per-model usage](../README.md#per-model-usage). Sessions from before the extension was installed are imported from their transcripts when it starts and every five minutes after (see [Sessions from before the hook was installed](../README.md#sessions-from-before-the-hook-was-installed)).
 
+### Session drill-down
+The **Session** tab follows the same session as the status bar. To open it, click **Browse responses** in the status bar hover, or run *Claude Token Tracker: Browse Responses in Current Session*. From the top down it shows:
+
+- **The session:** tokens and cost per model, and efficiency totals.
+- **Responses:** one entry per prompt you sent, with its tokens, cost (subagents and background calls included) and grade. Sort by newest, oldest or most expensive.
+- **Inside a response:** the per-model breakdown, efficiency checks, the subagents it started, and every turn (API call).
+- **Inside a turn:** model, effort, the cost of each kind of token, and the tools it used.
+
+**Recent sessions** lists your latest sessions in all projects for comparison; click one to open it. This needs the session's transcript, which Claude Code deletes after 30 days by default.
+
+Prompts and subagents are graded on their number of turns: *Excellent* (10 or fewer, and no wasteful reads), *Good* (12 or fewer), *Moderate* (22 or fewer), *High churn* (more). These checks count as wasteful reads:
+
+| Check | Counts |
+|-------|--------|
+| Sliced reads | Partial reads of source files under 800 lines (by their current length) |
+| Repeated reads | Reads of a file already read for the same prompt |
+| Rule / plan reads | Reads of rules, `CLAUDE.md`, `AGENTS.md`, `docs/plan.md` or `docs/closed/` |
+| Git history | Commands using `git log`, `show` or `blame` |
+
+Broad searches (the whole tree, or `.md` files) and build/test runs are shown but don't affect the grade. File reads and searches are also recognized in simple shell commands (`sed -n`, `cat`, `head`, `tail`, `grep`, `rg`); files in `/tmp` and logs are ignored. Treat the checks as hints: a repeated read after an edit can be perfectly reasonable.
+
 ### Live session bar
 At the bottom of the sidebar a live bar pulses green during an active Claude Code session, showing running totals that update turn-by-turn — before the session even ends.
 

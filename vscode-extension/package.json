@@ -54,6 +54,10 @@
       {
         "command": "claudeTokenTracker.openPanel",
         "title": "Claude Token Tracker: Open Panel"
+      },
+      {
+        "command": "claudeTokenTracker.showResponses",
+        "title": "Claude Token Tracker: Browse Responses in Current Session"
       }
     ],
     "configuration": {

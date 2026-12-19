@@ -25,6 +25,11 @@ export interface ProjectSessionRow extends Totals {
   last_updated_at: string; models: SessionModelRow[];
 }
 
+export interface RecentSessionRow {
+  session_id: string; project_path: string; last_updated_at: string;
+  transcript_path: string | null; cost: number | null;
+}
+
 export function openDB(path?: string): DatabaseSync;
 export function writeSession(db: DatabaseSync, s: {
   sessionId: string; projectPath: string; date?: string;
@@ -41,5 +46,6 @@ export function queryAllTime(db: DatabaseSync): AllTimeRow;
 export function queryTopProjects(db: DatabaseSync, limit?: number): ProjectRow[];
 export function queryAllByModel(db: DatabaseSync): ModelRow[];
 export function queryByProject(db: DatabaseSync, projectPath: string): ProjectSessionRow[];
+export function queryRecentSessions(db: DatabaseSync, limit?: number): RecentSessionRow[];
 export function querySession(db: DatabaseSync, sessionId: string): SessionRow | undefined;
 export function querySessionModels(db: DatabaseSync, sessionId: string): SessionModelRow[];

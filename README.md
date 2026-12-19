@@ -268,6 +268,8 @@ claude-token-tracker/
 ├── shared/               # used by both the CLI and the VSCode extension
 │   ├── stop-hook.js      # Stop hook: recompute the session → write DB
 │   ├── session.js        # whole-session, per-model usage from all session files
+│   ├── detail.js         # drill-down: prompts, turns, subagents, efficiency checks
+│   ├── shell-reads.js    # recognizes file reads and searches in Bash commands
 │   ├── db.js             # SQLite schema, rebuild of old sessions, queries
 │   ├── pricing.js        # per-model rates + per-response cost
 │   └── usage.js          # per-call usage (for replay)

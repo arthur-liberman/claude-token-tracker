@@ -8,6 +8,7 @@ import { TranscriptWatcher, LiveTokenCounts } from './transcriptWatcher';
 import { ensureHookRegistered } from './hookManager';
 import { TokenStatusBar } from './statusBar';
 import { TokenPanelProvider, DashboardData } from './panelProvider';
+import { SessionBrowser } from './sessionBrowser';
 
 function todayStr(): string {
   return new Date().toISOString().slice(0, 10);
@@ -59,7 +60,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const statusBar = new TokenStatusBar();
   context.subscriptions.push(statusBar);
 
-  const panelProvider = new TokenPanelProvider(context.extensionUri);
+  const panelProvider = new TokenPanelProvider(context.extensionUri, view => browser.show(view));
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(TokenPanelProvider.viewType, panelProvider),
   );
@@ -72,8 +73,10 @@ export function activate(context: vscode.ExtensionContext): void {
       lastLive = counts;
       statusBar.update(counts, config.get<string>('statusBarFormat', 'both'));
       panelProvider.pushLiveUpdate(counts);
+      browser.liveChanged();
     },
   );
+  const browser: SessionBrowser = new SessionBrowser(db, watcher, () => panelProvider);
   context.subscriptions.push(watcher);
 
   const log = vscode.window.createOutputChannel('Claude Token Tracker', { log: true });
@@ -178,9 +181,13 @@ export function activate(context: vscode.ExtensionContext): void {
       refreshSession();
     }),
     vscode.window.tabGroups.onDidChangeTabGroups(() => refreshSession()),
-    vscode.commands.registerCommand('claudeTokenTracker.refresh', () => refreshPanel()),
+    vscode.commands.registerCommand('claudeTokenTracker.refresh', () => { refreshPanel(); browser.refresh(); }),
     vscode.commands.registerCommand('claudeTokenTracker.openPanel', () => {
       vscode.commands.executeCommand('claudeTokenTracker.sidebar.focus');
+    }),
+    vscode.commands.registerCommand('claudeTokenTracker.showResponses', async () => {
+      panelProvider.showSession();
+      await vscode.commands.executeCommand('claudeTokenTracker.sidebar.focus');
     }),
     { dispose: () => { try { db.close(); } catch {} } },
   );

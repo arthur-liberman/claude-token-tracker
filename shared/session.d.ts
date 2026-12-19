@@ -15,3 +15,4 @@ export class SessionUsage {
 export function sessionSideDir(transcriptPath: string): string;
 export function sessionSideFiles(transcriptPath: string): string[];
 export function readSessionUsage(transcriptPath: string): Promise<{ usage: SessionUsage; mainLines: number }>;
+export function readEntries(filePath: string, onEntry: (entry: any) => void): Promise<number>;

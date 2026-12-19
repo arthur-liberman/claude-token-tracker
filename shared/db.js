@@ -314,6 +314,14 @@ export function queryByProject(db, projectPath) {
   return rows.map(r => ({ ...r, models: querySessionModels(db, r.session_id) }));
 }
 
+/** Most recently active sessions across all projects. */
+export function queryRecentSessions(db, limit = 20) {
+  return db.prepare(`
+    SELECT session_id, project_path, last_updated_at, transcript_path, cost_usd AS cost
+    FROM sessions ORDER BY last_updated_at DESC LIMIT ?
+  `).all(limit);
+}
+
 export function querySession(db, sessionId) {
   return db.prepare('SELECT * FROM sessions WHERE session_id = ?').get(sessionId);
 }

@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
 import { LiveTokenCounts } from './transcriptWatcher';
 import { ProjectRow, DayRow, AllTimeRow, ModelRow } from './db';
+import type { DetailMessage, SessionListRow, SessionView } from './messages';
 
 export interface DashboardData {
   today: ProjectRow[];
@@ -24,21 +25,46 @@ export class TokenPanelProvider implements vscode.WebviewViewProvider {
   private lastDashboard?: DashboardData;
   private lastLive?: LiveTokenCounts;
 
-  constructor(private readonly extensionUri: vscode.Uri) {}
+  // Set by showSession() while the webview isn't loaded yet
+  private pendingShow = false;
+  private ready = false;
+
+  constructor(
+    private readonly extensionUri: vscode.Uri,
+    // What the Session tab is showing (undefined: nothing), so that only what
+    // is on screen gets computed and sent.
+    private readonly onViewChange: (view: SessionView | undefined) => void,
+  ) {}
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
     this.view = webviewView;
+    this.ready = false;
+    // Hiding the view unloads the page; it announces itself again when shown.
+    const unloaded = () => {
+      if (this.view !== webviewView) return;
+      this.ready = false;
+      this.onViewChange(undefined);
+    };
+    webviewView.onDidChangeVisibility(() => { if (!webviewView.visible) unloaded(); });
+    webviewView.onDidDispose(() => {
+      unloaded();
+      if (this.view === webviewView) this.view = undefined;
+    });
     webviewView.webview.options = {
       enableScripts: true,
       localResourceRoots: [this.extensionUri],
     };
     webviewView.webview.html = this.buildHtml(webviewView.webview);
 
-    webviewView.webview.onDidReceiveMessage((msg: { type: string }) => {
+    webviewView.webview.onDidReceiveMessage((msg: { type: string; view?: SessionView }) => {
       if (msg.type === 'ready') {
+        this.ready = true;
         if (this.lastDashboard) void webviewView.webview.postMessage({ type: 'dashboard', data: this.lastDashboard });
         if (this.lastLive) void webviewView.webview.postMessage({ type: 'live', counts: this.lastLive });
+        if (this.pendingShow) this.showSession();
         vscode.commands.executeCommand('claudeTokenTracker.refresh');
+      } else if (msg.type === 'view') {
+        this.onViewChange(msg.view);
       } else if (msg.type === 'refresh') {
         vscode.commands.executeCommand('claudeTokenTracker.refresh');
       }
@@ -53,6 +79,20 @@ export class TokenPanelProvider implements vscode.WebviewViewProvider {
   async pushLiveUpdate(counts: LiveTokenCounts): Promise<void> {
     this.lastLive = counts;
     await this.view?.webview.postMessage({ type: 'live', counts });
+  }
+
+  /** Switch to the Session tab, on the followed session. */
+  showSession(): void {
+    this.pendingShow = !this.ready;
+    if (this.ready) void this.view?.webview.postMessage({ type: 'showSession' });
+  }
+
+  pushDetail(message: DetailMessage): void {
+    void this.view?.webview.postMessage({ type: 'detail', ...message });
+  }
+
+  pushSessions(rows: SessionListRow[]): void {
+    void this.view?.webview.postMessage({ type: 'sessions', rows });
   }
 
   private buildHtml(webview: vscode.Webview): string {

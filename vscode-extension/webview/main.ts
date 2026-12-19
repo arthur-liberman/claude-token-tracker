@@ -15,49 +15,45 @@ interface LiveModel { model: string; input: number; output: number; cacheCreate:
 interface LiveCounts { sessionId: string; inputTokens: number; outputTokens: number; cacheCreateTokens: number; cacheReadTokens: number; costUsd: number; model: string | null; turnCount: number; models?: LiveModel[]; }
 interface DashboardData { today: ProjectRow[]; week: DayRow[]; allTime: AllTimeRow | undefined; topProjects: ProjectRow[]; byModel: ModelRow[]; todayDate: string; }
 
-import { costParts } from '../../shared/pricing.js';
+import { breakdownTable, e, fmtC, fmtT, pct, shortModel, shortPath } from './dom';
+import { SessionTab, type SessionTabState } from './sessionTab';
+import type { DetailMessage, SessionListRow } from '../src/messages';
 
 const vscodeApi = acquireVsCodeApi();
-
-// ── Formatting helpers ────────────────────────────────────────────────────────
-
-function fmtT(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${Math.round(n / 1_000)}K`;
-  return `${n}`;
-}
-
-function fmtC(usd: number | undefined): string {
-  // !(>=) also covers undefined/NaN, e.g. state saved by an older version
-  if (!(usd !== undefined && usd >= 0.01)) return '<$0.01';
-  return `$${usd.toFixed(2)}`;
-}
-
-function shortPath(p: string): string {
-  const home = p.match(/^\/[^/]+\/[^/]+/)?.[0] ?? '';
-  return p.startsWith(home) ? '~' + p.slice(home.length) : p;
-}
-
-function e(tag: string, attrs: Record<string, string> = {}, children: (Node | string)[] = []): HTMLElement {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
-  for (const c of children) el.append(c);
-  return el;
-}
 
 // ── State ─────────────────────────────────────────────────────────────────────
 
 // Restore what was shown last time so reopening the view is instant;
 // fresh data follows once the extension answers the 'ready' message.
-interface SavedState { dashboard: DashboardData | null; live: LiveCounts | null; activeTab: string; }
+interface SavedState { dashboard: DashboardData | null; live: LiveCounts | null; activeTab: string; session?: SessionTabState; }
 const saved = vscodeApi.getState() as SavedState | undefined;
 
 let dashboard: DashboardData | null = saved?.dashboard ?? null;
 let live: LiveCounts | null = saved?.live ?? null;
 let activeTab = saved?.activeTab ?? 'today';
 
+const sessionTab = new SessionTab(saved?.session, {
+  rerender: () => { saveState(); if (activeTab === 'session') renderContent(); },
+  viewChanged: () => announceView(),
+});
+
 function saveState(): void {
-  vscodeApi.setState({ dashboard, live, activeTab } satisfies SavedState);
+  vscodeApi.setState({ dashboard, live, activeTab, session: sessionTab.state } satisfies SavedState);
+}
+
+// Tell the extension what the Session tab shows, so it only sends that.
+function announceView(): void {
+  vscodeApi.postMessage({ type: 'view', view: activeTab === 'session' ? sessionTab.state.view : undefined });
+}
+
+function selectTab(tab: string): void {
+  activeTab = tab;
+  document.querySelectorAll<HTMLButtonElement>('.tab').forEach(t =>
+    t.classList.toggle('active', t.dataset['tab'] === tab));
+  saveState();
+  announceView();
+  renderContent();
+  document.getElementById('content')!.scrollTop = 0;
 }
 
 // ── Render ────────────────────────────────────────────────────────────────────
@@ -69,12 +65,16 @@ function render(): void {
 
 function renderContent(): void {
   const content = document.getElementById('content')!;
-  content.innerHTML = '';
-
   if (activeTab === 'session') {
-    content.append(renderSession());
+    // Re-rendered on every live update: keep the scroll position and focus.
+    const top = content.scrollTop;
+    const focused = (document.activeElement as HTMLElement | null)?.dataset?.['key'];
+    content.replaceChildren(sessionTab.render(live?.models));
+    content.scrollTop = top;
+    if (focused) content.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
     return;
   }
+  content.innerHTML = '';
   if (!dashboard) {
     content.append(e('div', { class: 'empty' }, ['Loading…']));
     return;
@@ -133,65 +133,6 @@ function projectTable(rows: ProjectRow[]): HTMLElement {
   const container = document.createElement('div');
   container.append(table);
   return container;
-}
-
-function shortModel(m: string): string {
-  return m.replace(/^claude-/, '');
-}
-
-// The session the status bar follows, per model, from live data.
-function renderSession(): HTMLElement {
-  const wrap = document.createElement('div');
-  const models = live?.models ?? [];
-  if (!live || models.length === 0) {
-    wrap.append(e('div', { class: 'section-title' }, ['Current session']));
-    wrap.append(e('div', { class: 'empty' }, ['No Claude Code activity in the followed session yet.']));
-    return wrap;
-  }
-  wrap.append(e('div', { class: 'section-title', title: live.sessionId }, [`Session ${live.sessionId.slice(0, 8)}…`]));
-
-  const thead = e('thead', {}, [
-    e('tr', {}, [
-      e('th', {}, ['Model']),
-      e('th', {}, ['Calls']),
-      e('th', {}, ['Input']),
-      e('th', {}, ['Output']),
-      e('th', {}, ['Cache']),
-      e('th', { class: 'cost' }, ['Cost']),
-    ]),
-  ]);
-  const tbody = document.createElement('tbody');
-  let anyReported = false;
-  for (const m of models) {
-    const reported = m.source === 'claude-code';
-    anyReported ||= reported;
-    tbody.append(e('tr', {}, [
-      e('td', { title: m.model }, [shortModel(m.model) + (reported ? ' *' : '')]),
-      e('td', {}, [m.calls ? `${m.calls}` : '—']),
-      e('td', {}, [fmtT(m.input + m.cacheRead + m.cacheCreate)]),
-      e('td', {}, [fmtT(m.output)]),
-      e('td', { title: `read ${m.cacheRead} · write ${m.cacheCreate}` }, [fmtT(m.cacheRead)]),
-      e('td', { class: 'cost' }, [fmtC(m.cost)]),
-    ]));
-  }
-  if (models.length > 1) {
-    tbody.append(e('tr', { class: 'total-row' }, [
-      e('td', {}, ['TOTAL']),
-      e('td', {}, [`${live.turnCount}`]),
-      e('td', {}, [fmtT(live.inputTokens + live.cacheReadTokens + live.cacheCreateTokens)]),
-      e('td', {}, [fmtT(live.outputTokens)]),
-      e('td', {}, [fmtT(live.cacheReadTokens)]),
-      e('td', { class: 'cost' }, [fmtC(live.costUsd)]),
-    ]));
-  }
-  const table = e('table', {});
-  table.append(thead, tbody);
-  wrap.append(table);
-
-  const notes = ['Input includes cached input (reads and writes). Includes subagents and logged background calls.'];
-  if (anyReported) notes.push('* From Claude Code\'s own running totals, which also cover calls not written to any log (e.g. session titles).');
-  for (const n of notes) wrap.append(e('div', { class: 'note' }, [n]));
-  return wrap;
 }
 
 function renderToday(d: DashboardData): HTMLElement {
@@ -271,49 +212,14 @@ function renderAllTime(d: DashboardData): HTMLElement {
   return wrap;
 }
 
-function pct(part: number, whole: number): string {
-  if (!(whole > 0)) return '';
-  const p = part / whole * 100;
-  return p >= 1 || p === 0 ? `${Math.round(p)}%` : '<1%';
-}
-
-// One card per model: every kind of token, with the share of the model's
-// cost each accounts for, split by list rates and scaled to the stored cost.
+// One card per model, with its token breakdown.
 function modelCard(name: string, title: string, row: ModelRow, totalCost: number, model: string | null): HTMLElement {
-  const parts = costParts(model, row.input, row.output, row.cache_create, row.cache_read);
-  const listTotal = parts.input + parts.cacheWrite + parts.cacheRead + parts.output;
-  const scale = listTotal > 0 ? row.cost / listTotal : 0;
-
   const meta = [`${row.sessions} session${row.sessions === 1 ? '' : 's'}`];
   if (row.calls) meta.push(`${row.calls} call${row.calls === 1 ? '' : 's'}`);
   const share = pct(row.cost, totalCost);
   if (share) meta.push(`${share} of total`);
 
-  const lines: [string, number, number, string][] = [
-    ['Input', row.input, parts.input, 'Uncached input tokens'],
-    ['Cache write', row.cache_create, parts.cacheWrite, 'Tokens written to the prompt cache'],
-    ['Cache read', row.cache_read, parts.cacheRead, 'Tokens read from the prompt cache'],
-    ['Output', row.output, parts.output, 'Output tokens, including thinking'],
-  ];
-  const tbody = document.createElement('tbody');
-  for (const [label, tokens, listCost, tip] of lines) {
-    const cost = listCost * scale;
-    tbody.append(e('tr', { title: `${tip}: ${tokens.toLocaleString()}` }, [
-      e('td', {}, [label]),
-      e('td', {}, [fmtT(tokens)]),
-      e('td', { class: 'cost' }, [tokens ? fmtC(cost) : '—']),
-      e('td', { class: 'share' }, [tokens ? pct(cost, row.cost) : '']),
-    ]));
-  }
-  const total = row.input + row.cache_create + row.cache_read + row.output;
-  tbody.append(e('tr', { class: 'total-row' }, [
-    e('td', {}, ['Total']),
-    e('td', { title: total.toLocaleString() }, [fmtT(total)]),
-    e('td', { class: 'cost' }, [fmtC(row.cost)]),
-    e('td', { class: 'share' }, ['']),
-  ]));
-  const table = e('table', { class: 'breakdown' });
-  table.append(tbody);
+  const table = breakdownTable(model, row);
 
   return e('div', { class: 'model-card' }, [
     e('div', { class: 'model-head' }, [
@@ -364,30 +270,38 @@ function renderLiveBar(): void {
 // ── Event handling ────────────────────────────────────────────────────────────
 
 document.querySelectorAll<HTMLButtonElement>('.tab').forEach(btn => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-    btn.classList.add('active');
-    activeTab = btn.dataset['tab'] ?? 'today';
-    saveState();
-    renderContent();
-  });
+  btn.addEventListener('click', () => selectTab(btn.dataset['tab'] ?? 'today'));
 });
 
 document.getElementById('refresh-btn')?.addEventListener('click', () => {
   vscodeApi.postMessage({ type: 'refresh' });
 });
 
-window.addEventListener('message', (event: MessageEvent<{ type: string; data?: DashboardData; counts?: LiveCounts }>) => {
+type PanelMessage =
+  | { type: 'dashboard'; data: DashboardData }
+  | { type: 'live'; counts: LiveCounts }
+  | ({ type: 'detail' } & DetailMessage)
+  | { type: 'sessions'; rows: SessionListRow[] }
+  | { type: 'showSession' };
+
+window.addEventListener('message', (event: MessageEvent<PanelMessage>) => {
   const msg = event.data;
-  if (msg.type === 'dashboard' && msg.data) {
+  if (msg.type === 'dashboard') {
     dashboard = msg.data;
     saveState();
-    render();
-  } else if (msg.type === 'live' && msg.counts) {
+    // The Session tab doesn't use this data; don't disturb it
+    if (activeTab !== 'session') render();
+  } else if (msg.type === 'live') {
     live = msg.counts;
     saveState();
     renderLiveBar();
-    if (activeTab === 'session') renderContent();
+  } else if (msg.type === 'detail') {
+    sessionTab.setDetail(msg);
+  } else if (msg.type === 'sessions') {
+    sessionTab.setSessions(msg.rows);
+  } else if (msg.type === 'showSession') {
+    sessionTab.state.view = { kind: 'live' };
+    selectTab('session');
   }
 });
 
@@ -396,3 +310,4 @@ document.querySelectorAll<HTMLButtonElement>('.tab').forEach(t =>
   t.classList.toggle('active', t.dataset['tab'] === activeTab));
 render();
 vscodeApi.postMessage({ type: 'ready' });
+announceView();

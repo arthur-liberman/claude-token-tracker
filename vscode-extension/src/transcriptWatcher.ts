@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as vscode from 'vscode';
 import { SessionUsage, sessionSideFiles, type FileState, type ModelUsage } from '../../shared/session.js';
+import { SessionDetail, type DetailFile, type SessionDetailData } from '../../shared/detail.js';
 
 export interface LiveTokenCounts {
   sessionId: string;
@@ -28,11 +29,17 @@ function snapshot(sessionId: string, usage: SessionUsage): LiveTokenCounts {
 // Incremental reader for one JSONL file: consumes only complete lines.
 class TailedFile {
   private offset = 0;
-  readonly state: FileState = { model: null };
-  constructor(readonly path: string, readonly main: boolean) {}
+  private readonly state: FileState = { model: null };
+  private readonly detailState: DetailFile;
+  constructor(
+    readonly path: string, readonly main: boolean,
+    private readonly usage: SessionUsage, private readonly detail: SessionDetail,
+  ) {
+    this.detailState = detail.file(path, main);
+  }
 
-  // Feed new complete lines to `usage`; returns whether its totals changed.
-  read(usage: SessionUsage): boolean {
+  // Feed new complete lines to the session; returns whether anything changed.
+  read(): boolean {
     let fd: number | undefined;
     try {
       fd = fs.openSync(this.path, 'r');
@@ -47,7 +54,11 @@ class TailedFile {
       let changed = false;
       for (const line of buf.subarray(0, lastNl).toString('utf8').split('\n')) {
         if (!line.trim()) continue;
-        try { if (usage.add(JSON.parse(line), this.state, this.main)) changed = true; } catch {}
+        try {
+          const entry = JSON.parse(line);
+          if (this.usage.add(entry, this.state, this.main)) changed = true;
+          if (this.detail.add(entry, this.detailState)) changed = true;
+        } catch {}
       }
       return changed;
     } catch {
@@ -65,6 +76,7 @@ export class TranscriptWatcher implements vscode.Disposable {
   private fsWatcher: fs.FSWatcher | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private usage = new SessionUsage();
+  private detail = new SessionDetail();
   private sessionId = '';
   private transcriptPath = '';
   private main: TailedFile | null = null;
@@ -82,7 +94,8 @@ export class TranscriptWatcher implements vscode.Disposable {
     this.transcriptPath = transcriptPath;
     this.sessionId = sessionId;
     this.usage = new SessionUsage();
-    this.main = new TailedFile(transcriptPath, true);
+    this.detail = new SessionDetail();
+    this.main = new TailedFile(transcriptPath, true, this.usage, this.detail);
     this.side = new Map();
 
     // Initial read of everything; always emit so the UI switches to this
@@ -112,6 +125,11 @@ export class TranscriptWatcher implements vscode.Disposable {
     this.main = null;
   }
 
+  // Per-prompt drill-down of the followed session, or null if there is none.
+  currentDetail(): { sessionId: string; detail: SessionDetailData } | null {
+    return this.main && { sessionId: this.sessionId, detail: this.detail.build(this.usage) };
+  }
+
   dispose(): void {
     this.stop();
   }
@@ -122,11 +140,11 @@ export class TranscriptWatcher implements vscode.Disposable {
 
   private readNew(): boolean {
     if (!this.main) return false;
-    let changed = this.main.read(this.usage);
+    let changed = this.main.read();
     for (const path of sessionSideFiles(this.transcriptPath)) {
       let f = this.side.get(path);
-      if (!f) this.side.set(path, f = new TailedFile(path, false));
-      if (f.read(this.usage)) changed = true;
+      if (!f) this.side.set(path, f = new TailedFile(path, false, this.usage, this.detail));
+      if (f.read()) changed = true;
     }
     return changed;
   }
